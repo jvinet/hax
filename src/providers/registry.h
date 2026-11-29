@@ -26,11 +26,13 @@ struct provider_def {
 
     /* Default field values, named after their providers.<id> config leaves. */
     const char *api; /* dialect: openai-completions (the default) | openai-responses |
-                        anthropic-messages, or catalog for per-model routing */
+                        anthropic-messages | google-gemini | catalog (per-model routing) */
     /* NULL → the user must configure one. A "{port}" placeholder expands to the resolved
      * providers.<id>.port, for local servers addressed by port. A configured base_url is
      * always used verbatim. */
     const char *base_url;
+    /* Alternate root for GenerateContent on a gateway; an explicit base_url overrides both. */
+    const char *gemini_base_url;
     int port; /* default for the "{port}" placeholder (0: none); providers.<id>.port overrides */
     /* First-party endpoint: configured base_url and api cannot rewire it, so its key is never
      * redirected to another host or protocol family. */

@@ -55,6 +55,7 @@ static void test_find(void)
     EXPECT(wire_find("openai-responses") == &WIRE_OPENAI_RESPONSES);
     EXPECT(wire_find("Responses") == &WIRE_OPENAI_RESPONSES);
     EXPECT(wire_find("anthropic-messages") == &WIRE_ANTHROPIC_MESSAGES);
+    EXPECT(wire_find("google-gemini") == &WIRE_GOOGLE_GEMINI);
     EXPECT(wire_find("grpc") == NULL);
     EXPECT(wire_find("") == NULL);
     EXPECT(wire_find(NULL) == NULL);

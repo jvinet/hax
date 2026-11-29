@@ -294,7 +294,9 @@ static void write_catalog_fixture(void)
           " {\"type\": \"budget_tokens\"}]},"
           "\"claude-budget\": {\"provider\": {\"npm\": \"@ai-sdk/anthropic\"},"
           " \"reasoning_options\": [{\"type\": \"budget_tokens\"}]},"
-          "\"gemini-hint\": {\"provider\": {\"npm\": \"@ai-sdk/google\"}},"
+          "\"gemini-4-neon\": {\"provider\": {\"npm\": \"@ai-sdk/google\", "
+          "\"api\": \"https://untrusted.invalid\"}},"
+          "\"unknown-hint\": {\"provider\": {\"npm\": \"@ai-sdk/unknown\"}},"
           "\"think-hint\": {\"interleaved\": {\"field\": \"reasoning_content\"}},"
           "\"no-replay\": {\"interleaved\": false}}}}",
           f);
@@ -1058,6 +1060,89 @@ static void test_catalog_routing_warning(void)
     EXPECT(config_load(NULL) == 0);
 }
 
+struct gemini_reply {
+    int done;
+    int errors;
+    char text[64];
+    struct stream_usage usage;
+};
+
+static int capture_gemini_reply(const struct stream_event *event, void *user)
+{
+    struct gemini_reply *reply = user;
+    if (event->kind == EV_TEXT_DELTA)
+        snprintf(reply->text, sizeof(reply->text), "%s", event->u.text_delta.text);
+    if (event->kind == EV_DONE) {
+        reply->done++;
+        reply->usage = event->u.done.usage;
+    }
+    if (event->kind == EV_ERROR)
+        reply->errors++;
+    return 0;
+}
+
+static void test_opencode_neon_stream(void)
+{
+    catalog_shutdown();
+    write_catalog_fixture();
+    static const char stream[] =
+        "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Hello\"}]},"
+        "\"finishReason\":\"STOP\"}]}\n\n"
+        "data: {\"usageMetadata\":{\"promptTokenCount\":22,\"candidatesTokenCount\":5,"
+        "\"thoughtsTokenCount\":2,\"cachedContentTokenCount\":12,\"cost\":0.001}}\n\n";
+    struct loopback server = {.n_requests = 1};
+    char *response = xasprintf("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n"
+                               "Content-Length: %zu\r\nConnection: close\r\n\r\n%s",
+                               strlen(stream), stream);
+    server.response = response;
+    int port = loopback_start(&server);
+    EXPECT(port > 0);
+    if (port <= 0)
+        goto out;
+
+    EXPECT(config_load("{\"providers\":{\"opencode-zen\":{\"api_key\":\"sk-test\"}}}") == 0);
+    char base_url[64];
+    snprintf(base_url, sizeof(base_url), "http://127.0.0.1:%d/inference/google/v1beta", port);
+    struct provider_def def = *provider_find("opencode-zen");
+    def.gemini_base_url = base_url;
+    def.catalog_id = "zen-test";
+    struct provider *provider = http_provider_new(&def);
+    EXPECT(provider != NULL);
+    if (provider) {
+        struct model_probe probe = {0};
+        EXPECT(provider->probe_model(provider, "gemini-4-neon", &probe) == 0);
+        EXPECT_STR_EQ(probe.url, "https://opencode.ai/zen/v1/models");
+        model_probe_clear(&probe);
+
+        struct item prompt = {.kind = ITEM_USER_MESSAGE, .text = "hello"};
+        struct context context = {.items = &prompt, .n_items = 1, .session_id = "test-session"};
+        struct gemini_reply reply = {0};
+        EXPECT(provider->stream(provider, &context, "gemini-4-neon", capture_gemini_reply, &reply,
+                                NULL, NULL) == 0);
+        EXPECT(reply.errors == 0);
+        EXPECT(reply.done == 1);
+        EXPECT_STR_EQ(reply.text, "Hello");
+        EXPECT(reply.usage.input_tokens == 22);
+        EXPECT(reply.usage.output_tokens == 7);
+        EXPECT(reply.usage.cached_tokens == 12);
+        EXPECT(reply.usage.cost == 0.001);
+        provider->destroy(provider);
+    }
+    loopback_stop(&server);
+    EXPECT(atomic_load(&server.served) == 1);
+    EXPECT(strstr(server.requests[0],
+                  "POST /inference/google/v1beta/models/gemini-4-neon:streamGenerateContent"
+                  "?alt=sse HTTP") == server.requests[0]);
+    EXPECT(strstr(server.requests[0], "Authorization: Bearer sk-test\r\n") != NULL);
+    EXPECT(strstr(server.requests[0], "x-opencode-session: test-session\r\n") != NULL);
+    EXPECT(strstr(server.requests[0], "x-opencode-client: hax\r\n") != NULL);
+    EXPECT(strstr(server.requests[0],
+                  "{\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":\"hello\"}]}]}") != NULL);
+    EXPECT(config_load(NULL) == 0);
+out:
+    free(response);
+}
+
 /* A catalog hint naming an unimplemented protocol fails cleanly before any request. */
 static void test_unsupported_protocol_reported(void)
 {
@@ -1075,7 +1160,7 @@ static void test_unsupported_protocol_reported(void)
     struct item items[] = {{.kind = ITEM_USER_MESSAGE, .text = "hello"}};
     struct context context = {.items = items, .n_items = 1, .image_input = 1};
     struct error_log log = {0};
-    EXPECT(provider->stream(provider, &context, "gemini-hint", log_error, &log, NULL, NULL) == -1);
+    EXPECT(provider->stream(provider, &context, "unknown-hint", log_error, &log, NULL, NULL) == -1);
     EXPECT(log.n_errors == 1);
     EXPECT(strstr(log.message, "protocol") != NULL);
     provider->destroy(provider);
@@ -1229,6 +1314,7 @@ int main(void)
     test_metadata_api_override();
     test_parse_model_probes_listing();
     test_model_wire_routing();
+    test_opencode_neon_stream();
     test_messages_defaults_follow_def();
     test_auth_source_stream();
     test_auth_source_logged_out();

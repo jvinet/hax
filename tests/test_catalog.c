@@ -548,7 +548,7 @@ static void test_wire_api_hints(void)
     EXPECT(catalog_lookup(NULL, "zen-hint", "gpt-x", &entry) == 0);
     EXPECT_STR_EQ(entry.api, "openai-responses");
     EXPECT(catalog_lookup(NULL, "zen-hint", "gem-x", &entry) == 0);
-    EXPECT_STR_EQ(entry.api, "unsupported");
+    EXPECT_STR_EQ(entry.api, "google-gemini");
     catalog_lookup(NULL, "zen-hint", "absent", &entry);
     EXPECT(entry.api == NULL);
 

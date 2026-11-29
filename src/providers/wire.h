@@ -9,6 +9,7 @@
 #include "providers/anthropic_events.h"
 #include "providers/chat_body.h"
 #include "providers/chat_events.h"
+#include "providers/gemini_events.h"
 #include "providers/responses_events.h"
 
 /* A wire dialect: the request path a protocol serves under a provider's base URL, the request
@@ -21,6 +22,7 @@ union wire_events {
     struct chat_events chat;
     struct responses_events responses;
     struct anthropic_events anthropic;
+    struct gemini_events gemini;
 };
 
 /* Per-stream translator knobs. Wires without a matching field ignore them. */
@@ -40,21 +42,23 @@ struct wire_body_opts {
     /* chat */
     struct chat_reasoning_replay reasoning_replay;
     enum chat_reasoning_format reasoning_format;
-    int request_cost; /* request OpenRouter usage cost */
+    int request_cost;   /* request OpenRouter usage cost */
+    int max_tokens;     /* Messages and Gemini */
+    int show_reasoning; /* Messages and Gemini */
     /* anthropic */
-    int max_tokens;
     enum anthropic_thinking_mode thinking_mode;
     int thinking_budget;       /* tokens; out-of-range values fall back to max_tokens - 1 */
-    int show_reasoning;        /* adaptive thinking: summarized display instead of omitted */
     int allow_empty_signature; /* preserve unsigned thinking blocks on compat backends */
 };
 
 struct wire {
     const char *id;   /* canonical dialect name accepted by `api` config fields */
-    const char *path; /* request path appended to the provider base URL */
+    const char *path; /* fixed path; NULL when endpoint builds a model-specific one */
+    char *(*endpoint)(const char *base_url, const char *model);
     /* Top-level request members that cap the reply, NULL-terminated, in the order servers prefer
      * them. */
     const char *const *output_cap_members;
+    const char *output_cap_container; /* optional object holding the cap members */
     /* Compose one request minus the extra_body passthrough; wire_build_body finishes it. */
     json_t *(*build_body)(const struct context *context, const char *provider_id, const char *model,
                           const struct wire_body_opts *opts);
@@ -77,6 +81,7 @@ struct wire {
 extern const struct wire WIRE_OPENAI_CHAT;      /* OpenAI Chat Completions */
 extern const struct wire WIRE_OPENAI_RESPONSES; /* OpenAI Responses */
 extern const struct wire WIRE_ANTHROPIC_MESSAGES;
+extern const struct wire WIRE_GOOGLE_GEMINI;
 
 /* Resolve an `api` dialect name — canonical spellings plus the short "chat" and "responses" —
  * to its wire, case-insensitively. NULL and unknown names return NULL. */

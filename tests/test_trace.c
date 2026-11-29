@@ -9,7 +9,7 @@
 #include "system/fs.h"
 
 /* HAX_TRACE must never write a credential to disk. Two exact rules: the protocol auth headers
- * (Authorization, x-api-key, api-key) are redacted by case-insensitive name, and a value
+ * are redacted by case-insensitive name, and a value
  * registered via trace_register_secret — every $VAR-resolved header value and API key — is
  * redacted under any header name. Other headers pass through verbatim. */
 static void test_credential_headers_redacted(void)
@@ -36,6 +36,7 @@ static void test_credential_headers_redacted(void)
     const char *headers[] = {
         "x-api-key: sk-ant-SECRETVALUE",           /* Anthropic */
         "Authorization: Bearer BEARERSECRET",      /* OpenAI/Codex */
+        "X-Goog-Api-Key: GEMINISECRET",            /* Gemini */
         "API-Key: AZURESECRET",                    /* Azure, mixed case */
         "x-portkey-api-key: PORTKEYSECRET",        /* registered ($VAR-resolved) value */
         "X-Custom: prefix PORTKEYSECRET embedded", /* registered value inside a larger value */
@@ -54,11 +55,13 @@ static void test_credential_headers_redacted(void)
         EXPECT(strstr(contents, "sk-ant-SECRETVALUE") == NULL);
         EXPECT(strstr(contents, "BEARERSECRET") == NULL);
         EXPECT(strstr(contents, "AZURESECRET") == NULL);
+        EXPECT(strstr(contents, "GEMINISECRET") == NULL);
         EXPECT(strstr(contents, "PORTKEYSECRET") == NULL);
         /* The header names survive, with redacted values. */
         EXPECT(strstr(contents, "x-api-key: <redacted>") != NULL);
         EXPECT(strstr(contents, "Authorization: <redacted>") != NULL);
         EXPECT(strstr(contents, "API-Key: <redacted>") != NULL);
+        EXPECT(strstr(contents, "X-Goog-Api-Key: <redacted>") != NULL);
         EXPECT(strstr(contents, "x-portkey-api-key: <redacted>") != NULL);
         EXPECT(strstr(contents, "X-Custom: <redacted>") != NULL);
         /* Unregistered literals and non-secret headers pass through verbatim. */

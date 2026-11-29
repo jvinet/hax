@@ -44,14 +44,19 @@ static void test_internal_providers_hidden(void)
 
 static void test_gateway_defs_registered(void)
 {
-    EXPECT(provider_find("opencode-zen") != NULL);
-    EXPECT(provider_find("opencode-go") != NULL);
+    const struct provider_def *zen = provider_find("opencode-zen");
+    const struct provider_def *go = provider_find("opencode-go");
+    EXPECT(zen != NULL);
+    EXPECT(go != NULL);
+    if (!zen || !go)
+        return;
+    EXPECT_STR_EQ(zen->gemini_base_url, "https://opencode.ai/inference/google/v1beta");
+    EXPECT_STR_EQ(go->gemini_base_url, "https://opencode.ai/inference/go/google/v1beta");
     EXPECT(idx_of("opencode-zen") >
            idx_of("openrouter")); /* data defs rank after the primary built-ins */
 
     /* The picker names the exact variable to set, like the compiled-in providers. */
     unsetenv("OPENCODE_API_KEY");
-    const struct provider_def *zen = provider_find("opencode-zen");
     struct provider_availability availability = {0};
     provider_prepare_availability(zen, &availability);
     EXPECT(!availability.available);

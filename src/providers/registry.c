@@ -96,12 +96,13 @@ static const struct provider_def DEFS[] = {
         .query_usage = openrouter_query_usage,
     },
     /* One gateway family: the same key serves Zen (pay-as-you-go) and Go (subscription).
-     * Models span all three wires; the catalog says which each one speaks, while the /models
+     * The catalog says which wire each model speaks, while the /models
      * side stays OpenAI-shaped regardless. */
     {
         .id = "opencode-zen",
         .api = "catalog",
         .base_url = "https://opencode.ai/zen/v1",
+        .gemini_base_url = "https://opencode.ai/inference/google/v1beta",
         .api_key_env = "OPENCODE_API_KEY",
         .catalog_id = "opencode",
         .metadata_api = "openai",
@@ -111,6 +112,7 @@ static const struct provider_def DEFS[] = {
         .id = "opencode-go",
         .api = "catalog",
         .base_url = "https://opencode.ai/zen/go/v1",
+        .gemini_base_url = "https://opencode.ai/inference/go/google/v1beta",
         .api_key_env = "OPENCODE_API_KEY",
         .catalog_id = "opencode-go",
         .metadata_api = "openai",

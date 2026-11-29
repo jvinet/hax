@@ -64,7 +64,8 @@ struct http_provider {
     char *api_key;
     char *name;
     char *catalog_id;
-    char *endpoint; /* for the default wire; other wires derive theirs per request */
+    const char *gemini_base_url; /* borrowed gateway route, NULL when overridden */
+    int gemini_bearer;
     char *config_prefix;
     const struct wire *wire;          /* default; wire_rules and catalog hints override per model */
     const struct wire *metadata_wire; /* auth scheme for /models and probe requests */
@@ -176,7 +177,8 @@ int http_provider_max_tokens(struct provider *base, const char *model)
 
 /* Owned NULL-terminated headers; free with string_array_free. Credentials come from the auth
  * source when the provider has one, otherwise the auth scheme follows the wire: Bearer for the
- * OpenAI family, x-api-key plus the version header for Messages. Streaming requests add the
+ * OpenAI family and OpenCode Gemini, x-goog-api-key for native Gemini, or
+ * x-api-key plus the version header for Messages. Streaming requests add the
  * SSE Accept and the JSON Content-Type. `session_id` fills the extra headers' placeholders and
  * reaches the auth source. */
 static char **build_headers(const struct http_provider *provider, const struct wire *wire,
@@ -209,7 +211,10 @@ static char **build_headers(const struct http_provider *provider, const struct w
             auth = xasprintf("x-api-key: %s", provider->api_key);
         version = xasprintf("anthropic-version: %s", provider->version);
     } else if (provider->api_key) {
-        auth = xasprintf("Authorization: Bearer %s", provider->api_key);
+        const char *format = wire == &WIRE_GOOGLE_GEMINI && !provider->gemini_bearer
+                                 ? "x-goog-api-key: %s"
+                                 : "Authorization: Bearer %s";
+        auth = xasprintf(format, provider->api_key);
     }
 
     const char *fixed[5];
@@ -318,6 +323,8 @@ static int classify_stream_error(const struct stream_event *event, void *user)
 /* extra_body overrides the cap hax built; a value of 0 or less sets no cap. */
 static long request_output_cap(const struct wire *wire, const json_t *extra_body, long built)
 {
+    if (wire->output_cap_container)
+        extra_body = json_object_get(extra_body, wire->output_cap_container);
     for (const char *const *member = wire->output_cap_members; *member; member++) {
         json_t *value = json_object_get(extra_body, *member);
         if (json_is_integer(value))
@@ -453,6 +460,10 @@ static int http_provider_stream(struct provider *base, const struct context *con
         opts.thinking_budget = config_scoped_int(provider->config_prefix, "thinking_budget");
         opts.show_reasoning = config_bool("show_reasoning");
         opts.allow_empty_signature = !provider->strict_signatures;
+    } else if (wire == &WIRE_GOOGLE_GEMINI) {
+        if (config_scoped_int(provider->config_prefix, "max_tokens") > 0)
+            opts.max_tokens = http_provider_max_tokens(base, model);
+        opts.show_reasoning = config_bool("show_reasoning");
     } else {
         struct catalog_entry rates;
         model_meta_rates(base, model, &rates);
@@ -469,10 +480,13 @@ static int http_provider_stream(struct provider *base, const struct context *con
     if (!body)
         return -1;
 
-    char *endpoint =
-        wire == provider->wire ? NULL : xasprintf("%s%s", provider->base_url, wire->path);
+    const char *request_base = wire == &WIRE_GOOGLE_GEMINI && provider->gemini_base_url
+                                   ? provider->gemini_base_url
+                                   : provider->base_url;
+    char *endpoint = wire->endpoint ? wire->endpoint(request_base, model)
+                                    : xasprintf("%s%s", request_base, wire->path);
     struct stream_retry request = {
-        .endpoint = endpoint ? endpoint : provider->endpoint,
+        .endpoint = endpoint,
         .body = body,
         .body_len = strlen(body),
         .ctx = &stream,
@@ -512,7 +526,6 @@ static void http_provider_destroy(struct provider *base)
     free(provider->api_key);
     free(provider->name);
     free(provider->catalog_id);
-    free(provider->endpoint);
     free(provider->config_prefix);
     free(provider->version);
     free(provider->cache_ttl);
@@ -549,7 +562,8 @@ static const struct wire *resolve_wire(const struct provider_def *def, const cha
     const struct wire *wire = wire_find(api);
     if (!wire)
         hax_err("provider '%s': unsupported api '%s' "
-                "(supported: openai-completions, openai-responses, anthropic-messages, catalog)",
+                "(supported: openai-completions, openai-responses, anthropic-messages, "
+                "google-gemini, catalog)",
                 def->id, api);
     return wire;
 }
@@ -812,7 +826,7 @@ static void resolve_wire_rules(struct http_provider *provider, const char *prefi
             const struct wire *wire = wire_find(json_string_value(value));
             if (!wire) {
                 hax_warn("%s: '%s' needs a dialect value (openai-completions, openai-responses, "
-                         "anthropic-messages) — ignoring it",
+                         "anthropic-messages, google-gemini) — ignoring it",
                          key, pattern);
                 continue;
             }
@@ -928,9 +942,10 @@ struct provider *http_provider_new(const struct provider_def *def)
      * authenticates the provider; the port only when the def's base_url is port-templated. */
     unsigned classes = wire == &WIRE_ANTHROPIC_MESSAGES ? PROVIDER_FIELD_ANTHROPIC
                        : wire == &WIRE_OPENAI_RESPONSES ? PROVIDER_FIELD_OPENAI_RESPONSES
+                       : wire == &WIRE_GOOGLE_GEMINI    ? PROVIDER_FIELD_GEMINI
                                                         : PROVIDER_FIELD_OPENAI_CHAT;
     if (routes_wires)
-        classes |= PROVIDER_FIELD_OPENAI | PROVIDER_FIELD_ANTHROPIC;
+        classes |= PROVIDER_FIELD_OPENAI | PROVIDER_FIELD_ANTHROPIC | PROVIDER_FIELD_GEMINI;
     if (!def->auth_source)
         classes |= PROVIDER_FIELD_KEYED | (def->pinned ? 0 : PROVIDER_FIELD_UNPINNED);
     if (def_base_url_port_templated(def))
@@ -990,15 +1005,11 @@ struct provider *http_provider_new(const struct provider_def *def)
     const char *catalog_id = provider_catalog_id(def);
     provider->catalog_id = catalog_id ? xstrdup(catalog_id) : NULL;
     provider->wire = wire;
-    provider->endpoint = xasprintf("%s%s", provider->base_url, provider->wire->path);
-    /* On the OpenAI side any OpenAI-family wire carries the same Bearer scheme; only a Messages
-     * default wire paired with OpenAI-shaped metadata needs the explicit Chat stand-in. */
-    if (metadata_api == HTTP_METADATA_ANTHROPIC)
-        provider->metadata_wire = &WIRE_ANTHROPIC_MESSAGES;
-    else if (provider->wire == &WIRE_ANTHROPIC_MESSAGES)
-        provider->metadata_wire = &WIRE_OPENAI_CHAT;
-    else
-        provider->metadata_wire = provider->wire;
+    provider->gemini_bearer = def->gemini_base_url != NULL;
+    if (def->pinned || !configured_base || !*configured_base)
+        provider->gemini_base_url = def->gemini_base_url;
+    provider->metadata_wire =
+        metadata_api == HTTP_METADATA_ANTHROPIC ? &WIRE_ANTHROPIC_MESSAGES : &WIRE_OPENAI_CHAT;
     resolve_wire_rules(provider, prefix);
     provider->catalog_wires = routes_wires;
     /* Catalog routing with no rules, no catalog identity, and no configured api hint would

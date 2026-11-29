@@ -16,7 +16,7 @@
 
 #define SESSION_PLACEHOLDER "session_id"
 
-#define FIELD_ANY (PROVIDER_FIELD_OPENAI | PROVIDER_FIELD_ANTHROPIC)
+#define FIELD_ANY (PROVIDER_FIELD_OPENAI | PROVIDER_FIELD_ANTHROPIC | PROVIDER_FIELD_GEMINI)
 /* Responses fixes its reasoning shape and round-trip on the wire and never sends explicit cache
  * markers, so those knobs apply to Chat Completions only. */
 #define FIELD_CACHE_MARKERS (PROVIDER_FIELD_OPENAI_CHAT | PROVIDER_FIELD_ANTHROPIC)
@@ -42,7 +42,7 @@ static const struct provider_field PROVIDER_FIELDS[] = {
     {.leaf = "reasoning_format",    .classes = PROVIDER_FIELD_OPENAI_CHAT},
     {.leaf = "reasoning_roundtrip", .classes = PROVIDER_FIELD_OPENAI_CHAT},
     {.leaf = "reasoning_required",  .classes = PROVIDER_FIELD_OPENAI_CHAT},
-    {.leaf = "max_tokens",          .classes = PROVIDER_FIELD_ANTHROPIC},
+    {.leaf = "max_tokens",          .classes = PROVIDER_FIELD_ANTHROPIC | PROVIDER_FIELD_GEMINI},
     {.leaf = "thinking_mode",       .classes = PROVIDER_FIELD_ANTHROPIC},
     {.leaf = "thinking_budget",     .classes = PROVIDER_FIELD_ANTHROPIC},
     {.leaf = "version",             .classes = PROVIDER_FIELD_ANTHROPIC},

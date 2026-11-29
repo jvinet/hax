@@ -226,7 +226,8 @@ static int header_name_is(const char *header, const char *name)
 }
 
 /* Header names hax itself fills with credentials (api-key is Azure's spelling). */
-static const char *const SENSITIVE_HEADERS[] = {"Authorization", "x-api-key", "api-key"};
+static const char *const SENSITIVE_HEADERS[] = {"Authorization", "x-api-key", "api-key",
+                                                "x-goog-api-key"};
 
 /* Caller must hold trace_mu. A registered credential matches anywhere in the line, since it
  * may sit under any header name or inside a larger value such as "Bearer <token>". */

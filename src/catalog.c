@@ -162,7 +162,7 @@ static const char *canonical_interleaved_field(const json_t *interleaved, int *d
 static const char *canonical_api(const char *api)
 {
     static const char *const DIALECTS[] = {"openai-completions", "openai-responses",
-                                           "anthropic-messages"};
+                                           "anthropic-messages", "google-gemini"};
     for (size_t i = 0; i < sizeof(DIALECTS) / sizeof(DIALECTS[0]); i++)
         if (strcasecmp(api, DIALECTS[i]) == 0)
             return DIALECTS[i];
@@ -363,6 +363,8 @@ static const char *npm_dialect(const char *npm)
         return "openai-responses";
     if (strcmp(npm, "@ai-sdk/anthropic") == 0)
         return "anthropic-messages";
+    if (strcmp(npm, "@ai-sdk/google") == 0)
+        return "google-gemini";
     return "unsupported";
 }
 

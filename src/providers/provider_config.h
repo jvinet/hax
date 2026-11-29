@@ -30,6 +30,7 @@ enum provider_field_class {
     PROVIDER_FIELD_KEYED = 1 << 4,
     /* Defs whose base_url carries a "{port}" placeholder. */
     PROVIDER_FIELD_PORT_TEMPLATED = 1 << 5,
+    PROVIDER_FIELD_GEMINI = 1 << 6,
 };
 #define PROVIDER_FIELD_OPENAI (PROVIDER_FIELD_OPENAI_CHAT | PROVIDER_FIELD_OPENAI_RESPONSES)
 

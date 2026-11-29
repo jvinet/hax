@@ -122,6 +122,8 @@ sources = files(
     'src/providers/codex_login.c',
     'src/providers/codex_settings.c',
     'src/providers/deepseek.c',
+    'src/providers/gemini_body.c',
+    'src/providers/gemini_events.c',
     'src/providers/provider_config.c',
     'src/providers/http_provider.c',
     'src/providers/llamacpp.c',

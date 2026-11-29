@@ -10,6 +10,8 @@
 #include "providers/anthropic_events.h"
 #include "providers/chat_body.h"
 #include "providers/chat_events.h"
+#include "providers/gemini_body.h"
+#include "providers/gemini_events.h"
 #include "providers/responses_body.h"
 #include "providers/responses_events.h"
 
@@ -168,10 +170,59 @@ const struct wire WIRE_ANTHROPIC_MESSAGES = {
     .events_usage = anthropic_usage,
 };
 
+static void gemini_init(union wire_events *events, stream_cb callback, void *callback_user,
+                        const struct wire_events_opts *opts)
+{
+    (void)opts;
+    gemini_events_init(&events->gemini, callback, callback_user);
+}
+
+static void gemini_feed(union wire_events *events, const char *event_name, const char *data)
+{
+    (void)event_name;
+    gemini_events_feed(&events->gemini, data);
+}
+
+static void gemini_finalize(union wire_events *events)
+{
+    gemini_events_finalize(&events->gemini);
+}
+
+static void gemini_free(union wire_events *events)
+{
+    gemini_events_free(&events->gemini);
+}
+
+static int gemini_complete(const union wire_events *events)
+{
+    return events->gemini.terminal_error || events->gemini.finish_reason != NULL;
+}
+
+static const struct stream_usage *gemini_usage(const union wire_events *events)
+{
+    return &events->gemini.usage;
+}
+
+static const char *const GEMINI_OUTPUT_CAP[] = {"maxOutputTokens", NULL};
+
+const struct wire WIRE_GOOGLE_GEMINI = {
+    .id = "google-gemini",
+    .endpoint = gemini_endpoint,
+    .output_cap_members = GEMINI_OUTPUT_CAP,
+    .output_cap_container = "generationConfig",
+    .build_body = gemini_build_body,
+    .events_init = gemini_init,
+    .events_feed = gemini_feed,
+    .events_finalize = gemini_finalize,
+    .events_free = gemini_free,
+    .events_complete = gemini_complete,
+    .events_usage = gemini_usage,
+};
+
 const struct wire *wire_find(const char *api)
 {
     static const struct wire *const WIRES[] = {&WIRE_OPENAI_CHAT, &WIRE_OPENAI_RESPONSES,
-                                               &WIRE_ANTHROPIC_MESSAGES};
+                                               &WIRE_ANTHROPIC_MESSAGES, &WIRE_GOOGLE_GEMINI};
     if (!api)
         return NULL;
     for (size_t i = 0; i < sizeof(WIRES) / sizeof(WIRES[0]); i++)

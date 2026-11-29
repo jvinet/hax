@@ -299,11 +299,10 @@ static int contains_phrase(const char *text, const char *const *phrases)
     return 0;
 }
 
-/* Stop reasons for a reply cut at a length limit, which the parsers report as the code of a stream
- * failure: Chat's finish reason, Messages' stop reason, and Responses' incomplete reason. */
+/* Stop reasons for a reply cut at a length limit, reported as the code of a stream failure. */
 static int is_length_stop(const char *code)
 {
-    static const char *const CODES[] = {"length", "max_tokens", "max_output_tokens"};
+    static const char *const CODES[] = {"length", "max_tokens", "max_output_tokens", "MAX_TOKENS"};
     for (size_t i = 0; code && i < sizeof(CODES) / sizeof(CODES[0]); i++)
         if (strcmp(code, CODES[i]) == 0)
             return 1;

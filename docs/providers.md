@@ -144,11 +144,12 @@ routing when your work requires it.
 
 ```sh
 export OPENCODE_API_KEY=...
-hax --provider=opencode-zen --model=kimi-k2.7-code
+hax --provider=opencode-zen --model=gemini-4-neon
 ```
 
-Gemini models are not supported. If a newly added model fails because the model catalog does not
-describe it yet, see the `model_apis` override under [Custom providers](#custom-providers).
+Hax uses the model catalog to select the API, including Gemini's native API. If a newly added
+model isn't in the catalog yet, set its protocol with `model_apis` under
+[Custom providers](#custom-providers).
 
 On `opencode-go`, `/usage` shows the subscription's rolling, weekly, and monthly limits. Zen does
 not expose usage through its API, so check the OpenCode dashboard instead.
@@ -255,7 +256,7 @@ Common fields:
 | --- | --- |
 | `base_url` | Required endpoint root, unless shipped defaults supply one. |
 | `display_name` | Human-readable banner name. |
-| `api` | `openai-completions` (default), `openai-responses`, `anthropic-messages`, or `catalog`. |
+| `api` | `openai-completions` (default), `openai-responses`, `anthropic-messages`, `google-gemini`, or `catalog`. |
 | `model_apis` | Model-id globs mapped to `api` dialects; the first match sets that model's protocol. |
 | `api_key_env` | Name of the environment variable holding the key; recommended. |
 | `api_key` | Literal key, or `$VAR` to read an environment variable. |
@@ -288,11 +289,16 @@ Advanced fields depend on the protocol:
 | `openai-completions` | `reasoning_format`, `reasoning_roundtrip`, `reasoning_required`, `send_cache_key`, `request_cost`, `cache`, `cache_ttl` |
 | `openai-responses` | `send_cache_key` |
 | `anthropic-messages` | `max_tokens`, `thinking_mode`, `thinking_budget`, `cache`, `cache_ttl`, `version` |
+| `google-gemini` | `max_tokens` |
 
-Their values and defaults are listed under Provider settings in
-[configuration.md](./configuration.md#provider-settings). Leave them unset unless the endpoint
-documents a need; selecting a provider warns about block members hax does not recognize or that its
-`api` does not use.
+A custom `google-gemini` endpoint takes the API key in `x-goog-api-key` and the model ID in the
+request URL. Use the API root (typically ending in `/v1beta`) as `base_url`. Hax does not use
+Gemini's native model-listing format; set the model ID explicitly if the endpoint has no
+OpenAI-style listing. Leave `max_tokens` unset to use Gemini's default output limit.
+
+See [Provider settings](./configuration.md#provider-settings) for the other protocol defaults.
+Leave advanced settings unset unless the endpoint documents a need; selecting a provider warns
+about block members hax does not recognize or that its `api` does not use.
 
 Reasoning replay needs no setup: hax returns a model's reasoning in the field the server streamed it
 in. Set `reasoning_roundtrip` to a field name only for a server that reads reasoning from a
