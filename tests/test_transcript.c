@@ -668,6 +668,38 @@ static void test_opaque_reasoning_shows_id_without_payload(void)
     free(out);
 }
 
+static void test_ansi_mode_strips_escapes_while_plain_stays_raw(void)
+{
+    struct item items[] = {
+        {.kind = ITEM_USER_MESSAGE,
+         .text = (char *)"seed \x1b[7msummary\x1b[0m\x1b]0;title\x07",
+         .origin = ITEM_ORIGIN_COMPACT_SEED},
+        {.kind = ITEM_REASONING, .reasoning_text = (char *)"think \x1b[7mhidden\x1b[0m"},
+        {.kind = ITEM_ASSISTANT_MESSAGE, .text = (char *)"plain \x1b[7mreverse\x1b[0m"},
+        {.kind = ITEM_TOOL_CALL,
+         .call_id = (char *)"call_1",
+         .tool_name = (char *)"bash",
+         .tool_arguments_json = (char *)"{broken \x1b[7marg\x1b[0m"},
+    };
+
+    char *ansi_out = render_to_string(NULL, items, 4);
+    EXPECT(!contains(ansi_out, "\x1b[7m"));
+    EXPECT(!contains(ansi_out, "0;title"));
+    EXPECT(contains(ansi_out, ANSI_DIM "seed summary" ANSI_RESET));
+    EXPECT(contains(ansi_out, ANSI_DIM "think hidden" ANSI_RESET));
+    EXPECT(contains(ansi_out, "plain reverse\n"));
+    EXPECT(contains(ansi_out, "{broken arg\n"));
+    free(ansi_out);
+
+    int turn_number = 0;
+    char *plain_out = render_item_range(TRANSCRIPT_RENDER_PLAIN, items, 4, 0, &turn_number);
+    EXPECT(contains(plain_out, "seed \x1b[7msummary\x1b[0m\x1b]0;title\x07"));
+    EXPECT(contains(plain_out, "think \x1b[7mhidden\x1b[0m"));
+    EXPECT(contains(plain_out, "plain \x1b[7mreverse\x1b[0m"));
+    EXPECT(contains(plain_out, "{broken \x1b[7marg\x1b[0m"));
+    free(plain_out);
+}
+
 int main(void)
 {
     test_banner_degrades_to_ascii_without_utf8();
@@ -700,6 +732,7 @@ int main(void)
     test_tools_section_omitted_when_empty();
     test_reasoning_text_has_section_and_dimmed_lines();
     test_opaque_reasoning_shows_id_without_payload();
+    test_ansi_mode_strips_escapes_while_plain_stays_raw();
     test_estimated_turn_usage_line();
     test_exact_turn_usage_line();
     test_overlapping_cache_usage_uses_precomputed_uncached_count();

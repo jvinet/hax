@@ -4,6 +4,7 @@
 
 #include <stddef.h>
 
+#include "render/ctrl_strip.h"
 #include "render/disp.h"
 
 struct footer;
@@ -38,7 +39,8 @@ struct render_ctx {
 
     struct {
         int answer_started;
-        int output_rendered; /* the current attempt wrote text or reasoning to the terminal */
+        int output_rendered;     /* the current attempt wrote text or reasoning to the terminal */
+        struct ctrl_strip strip; /* strips escapes across deltas until the block closes */
     } stream;
 
     int show_reasoning;
@@ -70,7 +72,8 @@ void render_retry_end(struct render_ctx *render);
 /* Close the current mode and separate the next out-of-band visual block. */
 void render_open_block(struct render_ctx *render);
 
-/* Write model text in the current text or reasoning mode. */
+/* Write model text in the current text or reasoning mode, stripping control sequences and holding
+ * an incomplete sequence until the block closes. */
 void render_write_text(struct render_ctx *render, const char *bytes, size_t len);
 
 /* Render assistant text, ignoring initial line endings until visible text arrives. */

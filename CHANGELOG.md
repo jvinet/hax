@@ -27,6 +27,11 @@ notes (see [docs/releasing.md](docs/releasing.md)).
 
 ### Fixed
 
+- 7-bit escape sequences and control bytes in model replies and reasoning are now stripped before
+  reaching the terminal (in the REPL, the Ctrl-T transcript view, and `hax -p` on a terminal;
+  piped `hax -p` output and `HAX_TRANSCRIPT` logs stay raw), matching tool output sanitization so
+  a prompt injection cannot use a reply to redraw the screen, retitle the window, or post a false
+  status.
 - Compaction recovers when a reply fills the context window, as on a local server with a small
   context, instead of failing with "response incomplete: length".
 

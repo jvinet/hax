@@ -11,6 +11,7 @@
 #include "provider.h"
 #include "tool_schema.h"
 #include "xalloc.h"
+#include "render/ctrl_strip.h"
 #include "render/diff_color.h"
 #include "system/locale.h"
 #include "terminal/ansi.h"
@@ -28,6 +29,11 @@ struct transcript_renderer {
 static const char *ansi(const struct transcript_renderer *renderer, const char *sequence)
 {
     return renderer->mode == TRANSCRIPT_RENDER_ANSI ? sequence : "";
+}
+
+static char *sanitize_for_pager(const struct transcript_renderer *renderer, const char *text)
+{
+    return renderer->mode == TRANSCRIPT_RENDER_ANSI ? ctrl_strip_dup(text) : NULL;
 }
 
 /* Decoration is the part hax can give up when the system offers no UTF-8 locale at all. The
@@ -146,28 +152,35 @@ static const char *synthetic_user_label(enum item_origin origin)
 
 static void render_user(const struct transcript_renderer *renderer, const struct item *item)
 {
-    const char *text = item->text ? item->text : "";
+    /* A compaction seed carries the model's summary verbatim. */
+    const char *raw = item->text ? item->text : "";
+    char *sanitized = sanitize_for_pager(renderer, raw);
+    const char *text = sanitized ? sanitized : raw;
     if (item->origin != ITEM_ORIGIN_NONE) {
         render_section_rule(renderer, synthetic_user_label(item->origin));
         render_styled_lines(renderer, text, ANSI_DIM, ANSI_RESET);
-        return;
+    } else {
+        render_section_rule(renderer, "user");
+        render_styled_lines(renderer, text, theme_open(THEME_ACCENT), theme_close(THEME_ACCENT));
     }
-
-    render_section_rule(renderer, "user");
-    render_styled_lines(renderer, text, theme_open(THEME_ACCENT), theme_close(THEME_ACCENT));
+    free(sanitized);
 }
 
 static void render_assistant(const struct transcript_renderer *renderer, const struct item *item)
 {
     FILE *out = renderer->out;
     render_section_rule(renderer, "assistant");
-    if (item->text)
-        fputs(item->text, out);
-    ensure_newline(out, item->text);
+    char *sanitized = item->text ? sanitize_for_pager(renderer, item->text) : NULL;
+    const char *text = sanitized ? sanitized : item->text;
+    if (text)
+        fputs(text, out);
+    ensure_newline(out, text);
+    free(sanitized);
 }
 
-static void render_json_or_text(FILE *out, const char *text)
+static void render_json_or_text(const struct transcript_renderer *renderer, const char *text)
 {
+    FILE *out = renderer->out;
     json_t *root = json_loads(text, 0, NULL);
     char *pretty = root ? json_dumps(root, JSON_INDENT(2) | JSON_PRESERVE_ORDER) : NULL;
 
@@ -175,8 +188,11 @@ static void render_json_or_text(FILE *out, const char *text)
         fputs(pretty, out);
         ensure_newline(out, pretty);
     } else {
-        fputs(text, out);
-        ensure_newline(out, text);
+        char *sanitized = sanitize_for_pager(renderer, text);
+        const char *fallback = sanitized ? sanitized : text;
+        fputs(fallback, out);
+        ensure_newline(out, fallback);
+        free(sanitized);
     }
 
     free(pretty);
@@ -191,7 +207,7 @@ static void render_tool_call(const struct transcript_renderer *renderer, const s
             item->tool_name ? item->tool_name : "?", ansi(renderer, ANSI_RESET));
 
     if (item->tool_arguments_json && *item->tool_arguments_json)
-        render_json_or_text(out, item->tool_arguments_json);
+        render_json_or_text(renderer, item->tool_arguments_json);
 }
 
 static void render_tool_schema(FILE *out, const struct tool_def *tool)
@@ -348,7 +364,10 @@ static void render_reasoning(const struct transcript_renderer *renderer, const s
     FILE *out = renderer->out;
     if (item->reasoning_text) {
         render_section_rule(renderer, "reasoning");
-        render_styled_lines(renderer, item->reasoning_text, ANSI_DIM, ANSI_RESET);
+        char *sanitized = sanitize_for_pager(renderer, item->reasoning_text);
+        render_styled_lines(renderer, sanitized ? sanitized : item->reasoning_text, ANSI_DIM,
+                            ANSI_RESET);
+        free(sanitized);
         return;
     }
 

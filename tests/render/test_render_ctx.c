@@ -276,6 +276,111 @@ static void test_closing_tool_cluster_resets_substate(void)
     fixture_destroy(&fixture);
 }
 
+static void test_text_delta_strips_escapes_and_preserves_markdown(void)
+{
+    struct fixture fixture;
+    if (!fixture_init(&fixture))
+        return;
+    fixture_enable_markdown(&fixture);
+
+    const char *text = "plain \x1b[7mreverse\x1b[0m **bold**";
+    render_text_delta(&fixture.render, text, strlen(text));
+    render_set_mode(&fixture.render, RENDER_IDLE);
+
+    const char *out = fixture_output(&fixture);
+    EXPECT(strstr(out, "\x1b[7m") == NULL);
+    EXPECT(strstr(out, "plain reverse ") != NULL);
+    EXPECT(strstr(out, ANSI_BOLD "bold") != NULL);
+    fixture_destroy(&fixture);
+}
+
+static void test_text_delta_strips_escape_split_across_deltas(void)
+{
+    struct fixture fixture;
+    if (!fixture_init(&fixture))
+        return;
+
+    render_text_delta(&fixture.render, "before \x1b[3", strlen("before \x1b[3"));
+    render_text_delta(&fixture.render, "1mred\x1b]", strlen("1mred\x1b]"));
+    render_text_delta(&fixture.render, "0;title\x07 after", strlen("0;title\x07 after"));
+
+    EXPECT_STR_EQ(fixture_output(&fixture), "before red after");
+    fixture_destroy(&fixture);
+}
+
+static void test_reasoning_delta_strips_escapes(void)
+{
+    struct fixture fixture;
+    if (!fixture_init(&fixture))
+        return;
+    fixture.render.show_reasoning = 1;
+
+    render_reasoning_delta(&fixture.render, "think \x1b[7mhidden\x1b[0m");
+    render_set_mode(&fixture.render, RENDER_IDLE);
+    disp_commit_newlines(&fixture.render.disp);
+
+    EXPECT_STR_EQ(fixture_output(&fixture), ANSI_DIM ANSI_ITALIC "think hidden" ANSI_RESET "\n");
+    fixture_destroy(&fixture);
+}
+
+static void test_incomplete_escape_resets_when_closing_mode(void)
+{
+    struct fixture fixture;
+    if (!fixture_init(&fixture))
+        return;
+    fixture.render.show_reasoning = 1;
+
+    render_reasoning_delta(&fixture.render, "thought\x1b[");
+    render_text_delta(&fixture.render, "answer", strlen("answer"));
+    EXPECT(strstr(fixture_output(&fixture), "answer") != NULL);
+
+    render_text_delta(&fixture.render, "\x1b[", strlen("\x1b["));
+    render_reasoning_delta(&fixture.render, "next");
+    EXPECT(strstr(fixture_output(&fixture), "next") != NULL);
+    fixture_destroy(&fixture);
+}
+
+static void test_retry_after_stripped_delta_preserves_line_breaks(void)
+{
+    struct fixture fixture;
+    if (!fixture_init(&fixture))
+        return;
+
+    render_text_delta(&fixture.render, "\x1b[0m", strlen("\x1b[0m"));
+    render_stream_retry(&fixture.render, 1, 3, 1000);
+    render_text_delta(&fixture.render, "a", 1);
+    render_text_delta(&fixture.render, "\n\nb", 3);
+
+    EXPECT(strstr(fixture_output(&fixture), "a\n\nb") != NULL);
+    fixture_destroy(&fixture);
+}
+
+static void test_large_text_delta_strips_escapes(void)
+{
+    struct fixture fixture;
+    if (!fixture_init(&fixture))
+        return;
+
+    size_t len = 5000;
+    char *input = malloc(len + 1);
+    EXPECT(input != NULL);
+    if (!input) {
+        fixture_destroy(&fixture);
+        return;
+    }
+    memset(input, 'a', len);
+    memcpy(input + 100, "\x1b[7m", 4);
+    input[len] = '\0';
+
+    render_text_delta(&fixture.render, input, len);
+    const char *out = fixture_output(&fixture);
+    EXPECT(strlen(out) == len - 4);
+    EXPECT(strstr(out, "\x1b") == NULL);
+
+    free(input);
+    fixture_destroy(&fixture);
+}
+
 int main(void)
 {
     test_text_delta_ignores_initial_line_endings();
@@ -291,6 +396,12 @@ int main(void)
     test_finish_ends_a_pending_retry();
     test_retry_label_counts_down_then_marks_in_flight();
     test_closing_tool_cluster_resets_substate();
+    test_text_delta_strips_escapes_and_preserves_markdown();
+    test_text_delta_strips_escape_split_across_deltas();
+    test_reasoning_delta_strips_escapes();
+    test_incomplete_escape_resets_when_closing_mode();
+    test_retry_after_stripped_delta_preserves_line_breaks();
+    test_large_text_delta_strips_escapes();
 
     T_REPORT();
 }
