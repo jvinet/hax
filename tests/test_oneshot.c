@@ -1,12 +1,17 @@
 /* SPDX-License-Identifier: MIT */
+#include <errno.h>
+#include <fcntl.h>
 #include <jansson.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <termios.h>
 #include <unistd.h>
 
 #include "agent_core.h"
+#include "buf.h"
 #include "config.h"
 #include "harness.h"
 #include "oneshot.h"
@@ -34,18 +39,16 @@ static char *read_stream(FILE *stream)
     return text;
 }
 
-static struct captured_run capture_run(struct provider *provider, const char *prompt,
-                                       const struct hax_opts *options)
+static int run_with_stdout_fd(struct provider *provider, const char *prompt,
+                              const struct hax_opts *options, int stdout_fd, char **err_out)
 {
     fflush(stdout);
     fflush(stderr);
     int saved_stdout = dup(STDOUT_FILENO);
     int saved_stderr = dup(STDERR_FILENO);
-    FILE *out = tmpfile();
     FILE *err = tmpfile();
-    EXPECT(saved_stdout >= 0 && saved_stderr >= 0);
-    EXPECT(out != NULL && err != NULL);
-    EXPECT(dup2(fileno(out), STDOUT_FILENO) >= 0);
+    EXPECT(saved_stdout >= 0 && saved_stderr >= 0 && err != NULL);
+    EXPECT(dup2(stdout_fd, STDOUT_FILENO) >= 0);
     EXPECT(dup2(fileno(err), STDERR_FILENO) >= 0);
 
     int result = oneshot_run(provider, prompt, options);
@@ -54,16 +57,29 @@ static struct captured_run capture_run(struct provider *provider, const char *pr
     fflush(stderr);
     EXPECT(dup2(saved_stdout, STDOUT_FILENO) >= 0);
     EXPECT(dup2(saved_stderr, STDERR_FILENO) >= 0);
+    clearerr(stdout);
     close(saved_stdout);
     close(saved_stderr);
 
+    if (err_out)
+        *err_out = read_stream(err);
+    fclose(err);
+    return result;
+}
+
+static struct captured_run capture_run(struct provider *provider, const char *prompt,
+                                       const struct hax_opts *options)
+{
+    FILE *out = tmpfile();
+    EXPECT(out != NULL);
+    char *err = NULL;
+    int result = run_with_stdout_fd(provider, prompt, options, fileno(out), &err);
     struct captured_run captured = {
         .result = result,
         .out = read_stream(out),
-        .err = read_stream(err),
+        .err = err,
     };
     fclose(out);
-    fclose(err);
     return captured;
 }
 
@@ -264,23 +280,9 @@ static struct captured_run capture_run_piped_stdout(struct provider *provider, c
     else
         consumer_read_fd = pipe_fds[0];
 
-    fflush(stdout);
-    fflush(stderr);
-    int saved_stdout = dup(STDOUT_FILENO);
-    int saved_stderr = dup(STDERR_FILENO);
-    FILE *err = tmpfile();
-    EXPECT(saved_stdout >= 0 && saved_stderr >= 0 && err != NULL);
-    EXPECT(dup2(pipe_fds[1], STDOUT_FILENO) >= 0);
-    EXPECT(dup2(fileno(err), STDERR_FILENO) >= 0);
+    char *err = NULL;
+    int result = run_with_stdout_fd(provider, prompt, options, pipe_fds[1], &err);
 
-    int result = oneshot_run(provider, prompt, options);
-
-    fflush(stderr);
-    EXPECT(dup2(saved_stdout, STDOUT_FILENO) >= 0);
-    EXPECT(dup2(saved_stderr, STDERR_FILENO) >= 0);
-    clearerr(stdout);
-    close(saved_stdout);
-    close(saved_stderr);
     close(pipe_fds[1]);
     if (consumer_read_fd >= 0) {
         close(consumer_read_fd);
@@ -288,13 +290,11 @@ static struct captured_run capture_run_piped_stdout(struct provider *provider, c
     }
     signal(SIGPIPE, saved_sigpipe);
 
-    struct captured_run captured = {
+    return (struct captured_run){
         .result = result,
         .out = xstrdup(""),
-        .err = read_stream(err),
+        .err = err,
     };
-    fclose(err);
-    return captured;
 }
 
 static void test_json_write_failure_fails_the_run(void)
@@ -769,6 +769,100 @@ static void test_sigint_during_resumed_compaction(void)
     config_set_override("context_limit", CONFIG_VALUE_DEFAULT);
 }
 
+static int escaped_stream(struct provider *provider, const struct context *context,
+                          const char *model, stream_cb callback, void *user, http_tick_cb tick,
+                          void *tick_user)
+{
+    (void)provider;
+    (void)context;
+    (void)model;
+    (void)tick;
+    (void)tick_user;
+
+    struct stream_event events[] = {
+        {.kind = EV_TEXT_DELTA, .u.text_delta = {.text = "plain \x1b[7mreverse\x1b[0m"}},
+        {.kind = EV_DONE,
+         .u.done = {.stop_reason = "end_turn",
+                    .usage = {.input_tokens = -1,
+                              .output_tokens = -1,
+                              .cached_tokens = -1,
+                              .cache_write_tokens = -1,
+                              .cache_write_1h_tokens = -1,
+                              .cost = -1}}},
+    };
+    for (size_t i = 0; i < sizeof(events) / sizeof(events[0]); i++)
+        if (callback(&events[i], user))
+            return -1;
+    return 0;
+}
+
+static void test_escapes_preserved_when_piped_and_stripped_on_tty(void)
+{
+    configure_test_run();
+    struct provider provider = {
+        .name = "test-provider",
+        .default_model = "unused",
+        .stream = escaped_stream,
+    };
+    struct hax_opts options = {.raw = 1};
+
+    struct captured_run piped = capture_run(&provider, "hello", &options);
+    EXPECT(piped.result == 0);
+    EXPECT_STR_EQ(piped.out, "plain \x1b[7mreverse\x1b[0m\n");
+    captured_run_free(&piped);
+
+    int master = posix_openpt(O_RDWR | O_NOCTTY);
+    if (master < 0 || grantpt(master) != 0 || unlockpt(master) != 0) {
+        if (master >= 0)
+            close(master);
+        T_SKIP("pty unavailable");
+        return;
+    }
+    const char *slave_name = ptsname(master);
+    int slave = slave_name ? open(slave_name, O_RDWR | O_NOCTTY) : -1;
+    if (slave < 0) {
+        close(master);
+        T_SKIP("pty unavailable");
+        return;
+    }
+
+    struct termios tio;
+    if (tcgetattr(slave, &tio) == 0) {
+        tio.c_oflag &= ~(tcflag_t)OPOST;
+        tcsetattr(slave, TCSANOW, &tio);
+    }
+
+    int result = run_with_stdout_fd(&provider, "hello", &options, slave, NULL);
+
+    /* Drain the master while the slave is still open: macOS and the BSDs discard queued PTY
+     * output on the slave's last close. */
+    struct buf tty_out;
+    buf_init(&tty_out);
+    int flags = fcntl(master, F_GETFL, 0);
+    if (flags >= 0)
+        (void)fcntl(master, F_SETFL, flags | O_NONBLOCK);
+    for (;;) {
+        struct pollfd pfd = {.fd = master, .events = POLLIN};
+        int ready = poll(&pfd, 1, tty_out.len > 0 ? 20 : 1000);
+        if (ready < 0 && errno == EINTR)
+            continue;
+        if (ready <= 0)
+            break;
+        char chunk[256];
+        ssize_t n = read(master, chunk, sizeof(chunk));
+        if (n > 0)
+            buf_append(&tty_out, chunk, (size_t)n);
+        else if (n == 0 || (errno != EAGAIN && errno != EINTR))
+            break;
+    }
+    close(slave);
+    close(master);
+
+    EXPECT(result == 0);
+    EXPECT_STR_EQ(tty_out.data ? tty_out.data : "", "plain reverse\n");
+    buf_free(&tty_out);
+}
+
 static void test_missing_model_is_diagnostic(void)
 {
     configure_test_run();
@@ -801,6 +895,7 @@ int main(void)
     test_resumed_run_compacts_oversized_window();
     test_sigint_during_resumed_compaction();
     test_sigusr1_during_resumed_compaction();
+    test_escapes_preserved_when_piped_and_stripped_on_tty();
     test_missing_model_is_diagnostic();
     config_free();
     T_REPORT();

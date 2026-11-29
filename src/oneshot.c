@@ -22,6 +22,7 @@
 #include "provider.h"
 #include "session.h"
 #include "transcript.h"
+#include "render/ctrl_strip.h"
 #include "system/clock.h"
 #include "terminal/ansi.h"
 #include "terminal/interrupt.h"
@@ -189,8 +190,8 @@ static const char *loop_outcome_name(enum agent_loop_outcome outcome)
     return "error";
 }
 
-/* The final turn's message text as plain -p prints it, minus the enforced trailing newline.
- * NULL when the turn produced no text. */
+/* The final turn's raw message text (as plain -p prints it when piped), minus the enforced
+ * trailing newline. NULL when the turn produced no text. */
 static char *collect_final_text(const struct item *items, size_t from, size_t to)
 {
     struct buf text;
@@ -298,14 +299,20 @@ static void print_start_banner(const struct oneshot_state *state, const struct h
 
 static int print_assistant_messages(const struct item *items, size_t from, size_t to)
 {
+    int tty = isatty(fileno(stdout));
     for (size_t i = from; i < to; i++) {
         if (items[i].kind != ITEM_ASSISTANT_MESSAGE || !items[i].text || !*items[i].text)
             continue;
 
-        size_t text_len = strlen(items[i].text);
-        fwrite(items[i].text, 1, text_len, stdout);
-        if (items[i].text[text_len - 1] != '\n')
-            fputc('\n', stdout);
+        char *sanitized = tty ? ctrl_strip_dup(items[i].text) : NULL;
+        const char *text = sanitized ? sanitized : items[i].text;
+        size_t text_len = strlen(text);
+        if (text_len > 0) {
+            fwrite(text, 1, text_len, stdout);
+            if (text[text_len - 1] != '\n')
+                fputc('\n', stdout);
+        }
+        free(sanitized);
     }
     return fflush(stdout) == EOF || ferror(stdout) ? -1 : 0;
 }

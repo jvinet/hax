@@ -2,8 +2,11 @@
 #include "render/render_ctx.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
+#include "xalloc.h"
+#include "render/ctrl_strip.h"
 #include "render/disp.h"
 #include "render/footer.h"
 #include "render/markdown.h"
@@ -22,10 +25,12 @@ static void close_mode(struct render_ctx *render)
             md_flush(render->md);
         disp_write_ansi(&render->disp, ANSI_RESET);
         disp_putc(&render->disp, '\n');
+        ctrl_strip_init(&render->stream.strip);
         break;
     case RENDER_TEXT:
         if (render->md)
             md_flush(render->md);
+        ctrl_strip_init(&render->stream.strip);
         break;
     case RENDER_TOOL_CLUSTER:
         if (render->cluster.line_open)
@@ -171,17 +176,32 @@ static int in_table(const struct render_ctx *render)
 
 void render_write_text(struct render_ctx *render, const char *bytes, size_t len)
 {
-    render->stream.output_rendered = 1;
-    if (render->md)
-        md_feed(render->md, bytes, len);
-    else
-        write_expanding_tabs(&render->disp, bytes, len);
-    disp_flush(&render->disp);
+    if (len == 0)
+        return;
 
-    /* A table shows only once complete; the label explains the wait, and its settle time keeps a
-     * quick table from flashing it. */
-    if (in_table(render))
-        footer_request_label(render->footer, "composing", "composing...");
+    /* Opening a text or reasoning block already committed its separator and mode state, so a
+     * retry must close the block even if the delta strips to nothing. */
+    render->stream.output_rendered = 1;
+
+    char stack_stripped[4096];
+    char *stripped = len <= sizeof(stack_stripped) ? stack_stripped : xmalloc(len);
+    size_t stripped_len = ctrl_strip_feed(&render->stream.strip, bytes, len, stripped);
+
+    if (stripped_len > 0) {
+        if (render->md)
+            md_feed(render->md, stripped, stripped_len);
+        else
+            write_expanding_tabs(&render->disp, stripped, stripped_len);
+        disp_flush(&render->disp);
+
+        /* A table shows only once complete; the label explains the wait, and its settle time keeps
+         * a quick table from flashing it. */
+        if (in_table(render))
+            footer_request_label(render->footer, "composing", "composing...");
+    }
+
+    if (stripped != stack_stripped)
+        free(stripped);
 }
 
 void render_text_delta(struct render_ctx *render, const char *bytes, size_t len)

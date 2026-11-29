@@ -61,7 +61,9 @@ hax -p "summarize the failures" <build.log
 ```
 
 The final answer goes to stdout; the provider banner, usage stats, errors, and resume hint go to
-stderr. This makes `hax -p` safe to pipe without losing diagnostics:
+stderr. When stdout is a terminal, 7-bit escape sequences and control bytes in the answer are
+stripped; when stdout is piped or redirected, the answer is written unchanged. This makes `hax -p`
+safe to pipe without losing diagnostics:
 
 ```sh
 answer=$(hax -p "summarize the public API")
