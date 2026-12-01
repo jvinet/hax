@@ -14,6 +14,7 @@
 #include "buf.h"
 #include "config.h"
 #include "harness.h"
+#include "item.h"
 #include "oneshot.h"
 #include "provider.h"
 #include "session.h"
