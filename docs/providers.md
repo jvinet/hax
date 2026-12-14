@@ -287,7 +287,7 @@ Advanced fields depend on the protocol:
 | `api` | Advanced fields |
 | --- | --- |
 | `openai-completions` | `reasoning_format`, `reasoning_roundtrip`, `reasoning_required`, `send_cache_key`, `request_cost`, `cache`, `cache_ttl` |
-| `openai-responses` | `send_cache_key` |
+| `openai-responses` | `send_cache_key`, `system_message` |
 | `anthropic-messages` | `max_tokens`, `thinking_mode`, `thinking_budget`, `cache`, `cache_ttl`, `version` |
 | `google-gemini` | `max_tokens` |
 
@@ -299,6 +299,10 @@ OpenAI-style listing. Leave `max_tokens` unset to use Gemini's default output li
 See [Provider settings](./configuration.md#provider-settings) for the other protocol defaults.
 Leave advanced settings unset unless the endpoint documents a need; selecting a provider warns
 about block members hax does not recognize or that its `api` does not use.
+
+Set `system_message` to `developer` for a proxy in front of OpenAI models: it sends the system
+prompt in a form recent GPT models can cache, as `codex`, `openai`, and the OpenCode providers do.
+Leave it at `instructions` for other servers, some of which ignore the `developer` form.
 
 Reasoning replay needs no setup: hax returns a model's reasoning in the field the server streamed it
 in. Set `reasoning_roundtrip` to a field name only for a server that reads reasoning from a

@@ -4,39 +4,41 @@ Guidance for AI agents working in this repository. Keep this file high-level: co
 architecture seams, and durable conventions belong here; module-level details belong in code or
 headers.
 
+Before preparing an upstream contribution, read [CONTRIBUTING.md](CONTRIBUTING.md). Do not open
+upstream issues or pull requests, or post comments or reviews, on a contributor's behalf. Prepare
+code, tests, and attributed notes locally; leave the GitHub conversation to the contributor.
+
 ## Build, test, lint
 
 ```sh
 make                                      # build (quiet; sets up build/ on first run)
 make tests                                # build + all tests (unit + e2e)
-make lint                                 # clang-format + style script + clang-tidy
-scripts/check.sh test <name>...           # build + selected tests (one or more names)
+make lint                                 # clang-format + style script + clang-tidy + ruff + ty
+scripts/check.py test <name>...           # build + selected tests (one or more names)
 ```
 
-`Makefile` delegates to `scripts/check.sh`, which drops routine runner progress but relays
-compiler and test diagnostics whether or not the phase succeeds, so a clean run is just a
-compact confirmation — prefer these over raw meson invocations to keep output small. The
-verbose equivalents (`meson compile -C build`, `meson test -C build --print-errorlogs`)
-remain available for per-test timings or full build logs.
+`Makefile` delegates to `scripts/check.py`, which relays diagnostics and one-line results but
+drops routine progress — prefer these over raw meson invocations to keep output small. `V=1`
+relays every runner's full output instead. Runs sharing a `BUILD_DIR` take turns, so name
+several tests in one `scripts/check.py test` call rather than starting checks in parallel.
 
-`make lint` is the single "is the code clean" gate: clang-format, the project style checks
-in `scripts/lint_style.py`, and clang-tidy. Failures say what to fix; the conventions they
-enforce are documented where they live (`.clang-format`, `.clang-tidy`, the script's
-docstring). Run `clang-format -i` on any C source/header you touch before reporting done.
+`make lint` is the single "is the code clean" gate. Failures say what to fix; the conventions
+behind them live in `.clang-format`, `.clang-tidy`, `ruff.toml`, `ty.toml`, and
+`scripts/lint_style.py`'s docstring. Run `clang-format -i` or `ruff format` on files you touch.
 
 `BUILD_DIR` selects the build directory; these presets are set up on first use. Any other
 name needs `meson setup <dir> <options>` first.
 
 | `BUILD_DIR` | Meson options | For |
 | --- | --- | --- |
-| `build` (default) | `debugoptimized` from `meson.build` | everyday build, test, lint |
-| `build-asan` | `-Db_sanitize=address,undefined` | memory errors, undefined behavior |
-| `build-tsan` | `-Db_sanitize=thread` | data races |
+| `build` (default) | `-Ddefault_library=shared`; `debugoptimized` from `meson.build` | everyday build, test, lint |
+| `build-asan` | `-Ddefault_library=shared -Db_sanitize=address,undefined -Db_lundef=false` | memory errors, undefined behavior |
+| `build-tsan` | `-Ddefault_library=shared -Db_sanitize=thread -Db_lundef=false` | data races |
 | `build-release` | `--buildtype=release` | extra inlining warnings; run before a release |
 
 ```sh
 BUILD_DIR=build-asan make tests
-BUILD_DIR=build-tsan scripts/check.sh test <name>
+BUILD_DIR=build-tsan scripts/check.py test <name>
 BUILD_DIR=build-release make
 ```
 
@@ -230,4 +232,5 @@ Commit messages follow these patterns:
 Dependencies are declared in `meson.build`. Keep the footprint small; before adding one, read
 [`docs/philosophy.md`](docs/philosophy.md#small-dependency-footprint). Every new dependency must be
 in Debian main and either ship with macOS or be available via a single `brew install`. Do not add
-GPL libraries.
+GPL libraries. Tools that only `make lint` runs may come from Debian testing rather than stable,
+provided `make lint` skips them with a warning where they are missing.

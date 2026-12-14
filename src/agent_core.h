@@ -29,6 +29,11 @@ struct hax_opts {
     int json;                  /* one-shot: stream conversation records as JSONL on stdout */
 };
 
+/* Replace the tools that agent_find_tool resolves and new sessions advertise. `table` is borrowed
+ * and must outlive its use; NULL restores the built-in tools. Swap it only between sessions: a
+ * session advertises the tools present at its init but resolves calls later. */
+void agent_set_tools(const struct tool *const *table, size_t count);
+
 const struct tool *agent_find_tool(const char *name);
 
 /* Return the configured provider id, or the live provider's borrowed name when unset. */
@@ -167,6 +172,17 @@ void agent_session_prepare_resumed(struct agent_session *session, struct provide
  * latest-usage snapshot, as the stats display reports it; compaction's own accounting, which
  * describes the summarized request rather than the fresh seed's window, is ignored. */
 long agent_session_last_context_tokens(const struct agent_session *session);
+
+/* Count typed user prompts; synthetic compaction and continuation messages are excluded. */
+size_t agent_user_turn_count(const struct agent_session *session);
+
+/* Store the item index of a zero-based user turn in *item_index_out. Returns 0, or -1 when out of
+ * range. */
+int agent_user_turn_item_index(const struct agent_session *session, size_t turn_index,
+                               size_t *item_index_out);
+
+/* Return borrowed prompt text for a zero-based user turn, or NULL when out of range. */
+const char *agent_user_turn_text(const struct agent_session *session, size_t turn_index);
 
 /* Text of the newest non-empty assistant message at item index `from` or later, borrowed from the
  * session, or NULL. */

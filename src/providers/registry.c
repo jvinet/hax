@@ -41,6 +41,7 @@ static const struct provider_def DEFS[] = {
          * rates; providers.codex.catalog_id renames or opts out of that identity. */
         .catalog_id = "openai",
         .send_cache_key = 1,
+        .system_message = "developer",
         /* The official client sends the catalog's per-model verbosity default, "low" for
          * effectively every served model; hax sends it flat rather than plumbing the flag. */
         .extra_body = "{\"text\": {\"verbosity\": \"low\"}}",
@@ -64,6 +65,7 @@ static const struct provider_def DEFS[] = {
         .api_key_env = "OPENAI_API_KEY",
         .catalog_id = "openai",
         .send_cache_key = 1,
+        .system_message = "developer",
     },
     {
         .id = "anthropic",
@@ -106,6 +108,7 @@ static const struct provider_def DEFS[] = {
         .api_key_env = "OPENCODE_API_KEY",
         .catalog_id = "opencode",
         .metadata_api = "openai",
+        .system_message = "developer",
         .extra_headers = OPENCODE_HEADERS,
     },
     {
@@ -116,6 +119,7 @@ static const struct provider_def DEFS[] = {
         .api_key_env = "OPENCODE_API_KEY",
         .catalog_id = "opencode-go",
         .metadata_api = "openai",
+        .system_message = "developer",
         .extra_headers = OPENCODE_HEADERS,
         .query_usage = opencode_go_query_usage,
     },
@@ -320,7 +324,7 @@ const struct provider_def *provider_default(void)
     return count ? defs[0] : NULL;
 }
 
-struct provider *provider_construct(const struct provider_def *def)
+struct provider *provider_construct_unwarmed(const struct provider_def *def)
 {
     struct provider *provider = def->construct ? def->construct(def) : http_provider_new(def);
     if (!provider)
@@ -329,8 +333,15 @@ struct provider *provider_construct(const struct provider_def *def)
     char *key = xasprintf("providers.%s.sort_models", def->id);
     provider->keep_model_order = !config_bool_or(key, 1);
     free(key);
-    /* Warm metadata for the model the provider will serve first; harmless without a probe
-     * hook. */
+    return provider;
+}
+
+struct provider *provider_construct(const struct provider_def *def)
+{
+    struct provider *provider = provider_construct_unwarmed(def);
+    if (!provider)
+        return NULL;
+    /* Warming does nothing for a provider without a probe hook. */
     const char *configured_model = config_str("model");
     model_meta_refresh(provider, configured_model && *configured_model ? configured_model
                                                                        : provider->default_model);

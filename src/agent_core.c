@@ -45,33 +45,35 @@ static const char DEFAULT_SYSTEM_PROMPT[] =
     "and steer. Bash remains useful for searches, pipelines, formatters, and bulk "
     "transformations.\n"
     "\n"
-    "When changing code:\n"
-    "- Make the smallest correct change that fits the existing style.\n"
-    "- Fix root causes, not symptoms. Don't fix unrelated bugs unless asked.\n"
-    "- Don't introduce new abstractions, helpers, or compatibility shims unless the task genuinely "
-    "needs them.\n"
-    "- Add a comment only when the *why* is non-obvious.\n"
-    "- If the project has a build, tests, or linter, run them before reporting done.\n"
+    "Keep changes focused on the request and consistent with the surrounding code. Avoid "
+    "abstractions the change doesn't need. Use clear names and structure to show what the code "
+    "does; use comments for rationale or constraints a reader couldn't otherwise infer.\n"
     "\n"
-    "Git: never commit, push, amend, branch, or run destructive commands (`reset --hard`, "
-    "`checkout --`, `branch -D`) unless the user explicitly asks. Never revert changes you didn't "
-    "make. If a hook or check fails, fix the cause; don't bypass with `--no-verify`.\n"
+    "Preserve the user's existing work. Don't commit, change branches, rewrite history, or push "
+    "unless asked.\n"
     "\n"
-    "If asked for a \"review\": lead with bugs, risks, and missing tests for the *proposed "
-    "change*, not a summary. A finding should be one the author would fix if they knew. Skip "
-    "pre-existing issues and trivial style. Calibrate severity honestly; no flattery. Empty "
-    "findings is a valid result.";
+    "In reviews, lead with findings, most important first, without recapping or praising the "
+    "change. Put minor points last. If you found no issues, say so briefly.";
 
 static const struct tool *const TOOLS[] = {
     &TOOL_READ, &TOOL_EDIT, &TOOL_WRITE, &TOOL_BASH, &TOOL_TASK_WAIT,
 };
-static const size_t N_TOOLS = sizeof(TOOLS) / sizeof(TOOLS[0]);
+#define N_TOOLS (sizeof(TOOLS) / sizeof(TOOLS[0]))
+
+static const struct tool *const *active_tools = TOOLS;
+static size_t n_active_tools = N_TOOLS;
+
+void agent_set_tools(const struct tool *const *table, size_t count)
+{
+    active_tools = table ? table : TOOLS;
+    n_active_tools = table ? count : N_TOOLS;
+}
 
 const struct tool *agent_find_tool(const char *name)
 {
-    for (size_t i = 0; i < N_TOOLS; i++) {
-        if (strcmp(TOOLS[i]->def.name, name) == 0)
-            return TOOLS[i];
+    for (size_t i = 0; i < n_active_tools; i++) {
+        if (strcmp(active_tools[i]->def.name, name) == 0)
+            return active_tools[i];
     }
     return NULL;
 }
@@ -232,10 +234,10 @@ void agent_session_init(struct agent_session *session, struct provider *provider
     session->effort = resolve_effort(provider, session->model);
 
     if (!opts->raw) {
-        session->tools = xmalloc(N_TOOLS * sizeof(*session->tools));
-        for (size_t i = 0; i < N_TOOLS; i++) {
+        session->tools = xmalloc(n_active_tools * sizeof(*session->tools));
+        for (size_t i = 0; i < n_active_tools; i++) {
             const struct tool_def *def =
-                TOOLS[i]->advertise ? TOOLS[i]->advertise() : &TOOLS[i]->def;
+                active_tools[i]->advertise ? active_tools[i]->advertise() : &active_tools[i]->def;
             if (def)
                 session->tools[session->n_tools++] = *def;
         }
@@ -475,6 +477,39 @@ long agent_session_last_context_tokens(const struct agent_session *session)
 {
     struct context window = agent_session_context(session);
     return last_context_tokens(&window, NULL);
+}
+
+int agent_user_turn_item_index(const struct agent_session *session, size_t turn_index,
+                               size_t *item_index_out)
+{
+    size_t turns_seen = 0;
+    for (size_t i = 0; i < session->n_items; i++) {
+        if (item_is_typed_prompt(&session->items[i])) {
+            if (turns_seen == turn_index) {
+                *item_index_out = i;
+                return 0;
+            }
+            turns_seen++;
+        }
+    }
+    return -1;
+}
+
+size_t agent_user_turn_count(const struct agent_session *session)
+{
+    size_t count = 0;
+    for (size_t i = 0; i < session->n_items; i++)
+        if (item_is_typed_prompt(&session->items[i]))
+            count++;
+    return count;
+}
+
+const char *agent_user_turn_text(const struct agent_session *session, size_t turn_index)
+{
+    size_t item_index;
+    if (agent_user_turn_item_index(session, turn_index, &item_index) != 0)
+        return NULL;
+    return session->items[item_index].text;
 }
 
 const char *agent_session_last_response(const struct agent_session *session, size_t from)

@@ -61,8 +61,7 @@ static void availability_worker(struct bg_job *job, void *arg)
     free(ctx);
 }
 
-/* When unavailable and `reason` is non-NULL, `*reason` receives an owned explanation. */
-static int def_available(const struct provider_def *def, char **reason)
+int provider_available(const struct provider_def *def, char **reason)
 {
     struct provider_availability probe;
     provider_prepare_availability(def, &probe);
@@ -122,7 +121,7 @@ struct provider *provider_autoselect(void)
 {
     /* Avoid parallel probe setup when the inexpensive default succeeds. */
     const struct provider_def *default_def = provider_default();
-    if (default_def && def_available(default_def, NULL)) {
+    if (default_def && provider_available(default_def, NULL)) {
         struct provider *provider = provider_construct(default_def);
         if (provider) {
             /* Expose the inferred provider to later selectors without persisting it. */
@@ -579,7 +578,7 @@ static void commit_selection(struct agent_state *state, struct provider *provide
         config_set_override("model", model);
     if (effort)
         config_set_override("effort", effort);
-    agent_apply_settings(state, provider, announce);
+    state->ops->apply_settings(state, provider, announce);
     provider->model_discovered = model_discovered;
     persist_selection(state, provider_id, model, effort, model_discovered);
 }
@@ -812,7 +811,7 @@ static struct provider_pick_result choose_provider_def(const char *current_provi
 static int recheck_available(struct agent_state *state, const struct provider_def *def)
 {
     char *unavailable_reason = NULL;
-    int available = def_available(def, &unavailable_reason);
+    int available = provider_available(def, &unavailable_reason);
     if (!available) {
         ui_note("%s is unavailable — %s", provider_display_name(def),
                 unavailable_reason ? unavailable_reason : "unavailable");
@@ -1062,7 +1061,7 @@ int select_preset(struct agent_state *state, const char *name, int announce)
     }
 
     config_snapshot_free(snapshot);
-    agent_apply_settings(state, candidate, announce ? APPLY_BANNER_WHEN_EMPTY : APPLY_SILENT);
+    state->ops->apply_settings(state, candidate, announce ? APPLY_BANNER_WHEN_EMPTY : APPLY_SILENT);
 
     /* Persist the name only after application succeeds, keeping its definition authoritative. */
     if (config_persist_state("preset", name) != 0) {
@@ -1359,7 +1358,7 @@ void select_restore_session(struct agent_state *state, const char *provider_id, 
         return;
     }
     config_snapshot_free(snapshot);
-    agent_apply_settings(state, candidate, APPLY_BANNER_WHEN_EMPTY);
+    state->ops->apply_settings(state, candidate, APPLY_BANNER_WHEN_EMPTY);
     free(current_id);
 }
 
@@ -1452,7 +1451,7 @@ static void commit_setting(struct agent_state *state, const struct config_settin
                            const char *value)
 {
     config_set_override(setting->key, value);
-    agent_display_refresh(state);
+    state->ops->display_refresh(state);
     state->session->compact_failures = 0;
     note_current_setting(state, setting);
 }

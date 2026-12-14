@@ -13,11 +13,16 @@ notes (see [docs/releasing.md](docs/releasing.md)).
 - Terminals that show program status (OSC 7501) now see whether hax is working, waiting for you,
   done, or failed, and can mark the tab that needs you. The new `program_status` setting turns this
   off.
+- `hax --usage` prints account usage without starting the REPL: for every provider with credentials
+  that reports usage, or for the one `--provider` or `--preset` names. It exits nonzero when a
+  report fails.
 - `hax -p` accepts piped input alongside a prompt and adds it as context, as in
   `gh pr diff 123 | hax -p "any issues?"`.
 
 ### Changed
 
+- The shorter default system prompt emphasizes focused, readable changes and reviews that lead
+  with findings. It leaves the choice of checks to the task and your project's guidance.
 - The `edit` tool can also make several replacements to one file in a call, applied in order and
   all or none. Models that made one edit per turn, GPT models especially, now change a file in
   fewer turns, and models that edited through Python scripts edit natively, so you see diffs.
@@ -35,6 +40,14 @@ notes (see [docs/releasing.md](docs/releasing.md)).
   piped `hax -p` output and `HAX_TRANSCRIPT` logs stay raw), matching tool output sanitization so
   a prompt injection cannot use a reply to redraw the screen, retitle the window, or post a false
   status.
+- On `codex`, `openai`, and the OpenCode providers, recent GPT models cache the system prompt
+  instead of reading it in full every turn, so turns cost less and use less of a subscription's
+  limits. A custom Responses provider in front of OpenAI can opt in with `system_message`.
+- Cost estimates for OpenAI models include the higher price of prompt-cache writes.
+- An error Codex reports in the middle of a reply, such as an overloaded server, shows the server's
+  message instead of a bare "provider error".
+- `/usage` on `opencode-go` says when the API key has no Go subscription, instead of a generic
+  fetch failure.
 - Compaction recovers when a reply fills the context window, as on a local server with a small
   context, instead of failing with "response incomplete: length".
 

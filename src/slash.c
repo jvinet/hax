@@ -13,7 +13,6 @@
 #include "compact.h"
 #include "config.h"
 #include "file_mention.h"
-#include "provider.h"
 #include "select.h"
 #include "session.h"
 #include "session_picker.h"
@@ -21,6 +20,7 @@
 #include "commands/login.h"
 #include "commands/session_cmd.h"
 #include "commands/tasks.h"
+#include "commands/usage.h"
 #include "render/disp.h"
 #include "render/render_ctx.h"
 #include "terminal/ansi.h"
@@ -550,7 +550,7 @@ static void run_new(const struct command_call *call)
     /* Apply first so an invalid preset cannot discard the current conversation. */
     if (call->argument && select_preset(call->state, call->argument, 0) != 0)
         return;
-    agent_new_conversation(call->state);
+    call->state->ops->new_conversation(call->state);
 }
 
 /* ---------- /resume ---------- */
@@ -571,7 +571,7 @@ static void run_resume(const struct command_call *call)
         disp_sync_external_line(&call->state->render->disp);
     if (!path)
         return;
-    agent_resume_session(call->state, path);
+    call->state->ops->resume_session(call->state, path);
     free(path);
 }
 
@@ -644,7 +644,7 @@ static void run_history_action(const struct command_call *call, enum history_act
                 disp_sync_external_line(&state->render->disp);
                 return;
             }
-            agent_fork(state, turn_count);
+            state->ops->fork_conversation(state, turn_count);
             return;
         }
         if (*end != '\0' || turns_back < minimum_turns_back || (size_t)turns_back > turn_count) {
@@ -677,9 +677,9 @@ static void run_history_action(const struct command_call *call, enum history_act
     }
 
     if (action == HISTORY_UNDO)
-        agent_undo(state, (size_t)turn_index);
+        state->ops->undo(state, (size_t)turn_index);
     else
-        agent_fork(state, (size_t)turn_index);
+        state->ops->fork_conversation(state, (size_t)turn_index);
 }
 
 static void run_undo(const struct command_call *call)
@@ -801,7 +801,7 @@ static const char *config_later_usage(const char *preceding)
 
 static void run_compact(const struct command_call *call)
 {
-    agent_compact(call->state, call->argument, COMPACT_MANUAL);
+    call->state->ops->compact(call->state, call->argument, COMPACT_MANUAL);
 }
 
 /* ---------- /copy ---------- */
@@ -851,17 +851,7 @@ static void run_session(const struct command_call *call)
 
 static void run_usage(const struct command_call *call)
 {
-    struct provider *provider = call->state->provider;
-    if (!provider) {
-        ui_note("no provider selected — use /provider to choose one first");
-        return;
-    }
-    if (!provider->query_usage) {
-        ui_note("/usage is not supported by the %s provider",
-                provider->name ? provider->name : "?");
-        return;
-    }
-    provider->query_usage(provider);
+    usage_command(call->state);
 }
 
 /* ---------- /login, /logout ---------- */
