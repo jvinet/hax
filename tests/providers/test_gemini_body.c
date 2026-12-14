@@ -4,6 +4,7 @@
 
 #include "harness.h"
 #include "provider.h"
+#include "tool_schema.h"
 #include "providers/gemini_body.h"
 #include "providers/wire.h"
 
